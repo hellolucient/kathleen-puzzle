@@ -17,6 +17,11 @@
   var heardSpeech = false;
   var quietFor = 0;
   var maxTimer = 0;
+  var inputRate = 0;
+  var lastVoice = null;
+  var autoListen = false;
+  var debugOn = /[?&]debug=1/.test(location.search);
+  var pointerStart = null;
 
   var stage = document.getElementById("stage");
   var canvas = document.getElementById("kath");
@@ -34,9 +39,14 @@
 
   function ensureAudio() {
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === "suspended") return audioCtx.resume();
-    return Promise.resolve();
+    if (!AC) return Promise.resolve();
+    try {
+      if (!audioCtx) audioCtx = new AC();
+    } catch (err) {
+      return Promise.resolve();
+    }
+    if (audioCtx.state === "suspended") return audioCtx.resume().catch(function () { return audioCtx; });
+    return Promise.resolve(audioCtx);
   }
 
   function tone(kind) {
@@ -77,28 +87,32 @@
       g.connect(audioCtx.destination);
       o.start(t0);
       o.stop(t0 + 0.85);
-    } else if (kind === "dance") {
-      [0, 0.22, 0.44, 0.66].forEach(function (when, i) {
-        blip([523, 659, 784, 659][i], when, 0.18, "triangle", 0.09);
+    } else if (kind === "dance" || kind === "twirl") {
+      [0, 0.12, 0.24, 0.36, 0.5].forEach(function (when, i) {
+        blip([523, 659, 784, 988, 784][i], when, 0.16, "triangle", 0.08);
       });
+    } else if (kind === "jump") {
+      blip(320, 0, 0.08, "sine", 0.06);
+      blip(640, 0.08, 0.16, "triangle", 0.1);
+      blip(420, 0.28, 0.1, "sine", 0.06);
     }
   }
 
   function react(zone) {
     if (recording || talking) return;
-    if (rig.mood !== "idle" && rig.mood !== "walk") return;
+    if (rig.mood !== "idle" && rig.mood !== "walk" && rig.mood !== "listen") return;
     poke();
     ensureAudio();
-    if (zone === "tummy") {
+    if (zone === "tummy" || zone === "head") {
       rig.setMood("giggle");
       tone("giggle");
-      burst(canvas, "#e85d84", "♥");
-    } else if (zone === "head") {
-      rig.setMood("pat");
-      tone("pat");
+      burst(canvas, zone === "head" ? "#f2c14b" : "#e85d84", zone === "head" ? "✦" : "♥");
     } else if (zone === "feet") {
-      rig.setMood("dance");
-      tone("dance");
+      rig.setMood("jump");
+      tone("jump");
+    } else if (zone === "twirl") {
+      rig.setMood("twirl");
+      tone("twirl");
       burst(canvas, "#f2c14b", "✦");
     } else {
       rig.setMood("surprise");
@@ -146,12 +160,14 @@
         for (var i = 0; i < data.length; i++) sum += data[i] * data[i];
         var rms = Math.sqrt(sum / data.length);
         var dt = data.length / audioCtx.sampleRate;
-        if (rms > 0.02) {
+        inputRate = e.inputBuffer.sampleRate || audioCtx.sampleRate;
+        if (rms > 0.018) {
           heardSpeech = true;
           quietFor = 0;
+          rig.setMood("listen");
         } else if (heardSpeech) {
           quietFor += dt;
-          if (quietFor > 0.7) stopRec();
+          if (quietFor > 0.55) stopRec();
         }
       };
       src.connect(recNode);
@@ -180,7 +196,7 @@
     var analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     src.buffer = buffer;
-    src.playbackRate.value = 1.48;
+    src.playbackRate.value = 1;
     src.connect(shape);
     shape.connect(filter);
     filter.connect(analyser);
@@ -204,14 +220,9 @@
         prev = v;
       }
       var rms = Math.sqrt(sum / amp.length);
-      var zcr = crosses / amp.length;
-      var shapeName = "";
-      if (rms > 0.045) {
-        if (zcr > 0.22) shapeName = "ee";
-        else if (rms > 0.14) shapeName = "ah";
-        else if (zcr < 0.08) shapeName = "oh";
-        else shapeName = "ee";
-      } else if (rms > 0.02) shapeName = "mb";
+      var open = Math.max(0, Math.min(1, (rms - 0.02) / 0.16));
+      rig.setMouth(open);
+      var shapeName = open > 0.62 ? "ah" : open > 0.28 ? "ee" : open > 0.08 ? "mb" : "";
       if (shapeName !== lastShape && now - lastSwap > 70) {
         lastShape = shapeName;
         lastSwap = now;
@@ -223,33 +234,57 @@
       talking = false;
       playing = null;
       rig.setViseme("");
-      if (rig.mood === "talk") rig.setMood("idle");
-      micLabel.textContent = "Tap and talk";
+      rig.setMouth(0);
+      if (rig.mood === "talk") rig.setMood(autoListen ? "listen" : "idle");
+      micLabel.textContent = autoListen ? "Listening…" : "Tap and talk";
       poke();
+      if (autoListen) setTimeout(function () { if (!talking && !recording) startRec(); }, 280);
     };
     micLabel.textContent = "Kathleen says…";
     src.start();
     requestAnimationFrame(drive);
   }
 
+  function showDebug() {
+    var box = document.getElementById("voice-debug");
+    if (!box) return;
+    box.hidden = !debugOn;
+    if (!debugOn || !lastVoice) return;
+    box.textContent = [
+      "inputRate " + lastVoice.inputRate,
+      "contextRate " + lastVoice.contextRate,
+      "semitones +" + lastVoice.semitones,
+      "pitchRatio " + lastVoice.ratio.toFixed(4),
+      "playbackRate 1"
+    ].join("\n");
+  }
+
   function playChunks(list, sampleRate) {
     var total = 0;
     for (var i = 0; i < list.length; i++) total += list[i].length;
-    if (total < sampleRate * 0.15) {
+    var inRate = inputRate || sampleRate || audioCtx.sampleRate;
+    if (total < inRate * 0.15) {
       micLabel.textContent = "I didn't hear — try again";
-      rig.setMood("pat");
+      rig.setMood("listen");
       setTimeout(function () {
-        if (!recording) micLabel.textContent = "Tap and talk";
-      }, 1100);
+        if (!recording && !talking) {
+          micLabel.textContent = autoListen ? "Listening…" : "Tap and talk";
+          if (autoListen) startRec();
+        }
+      }, 900);
       return;
     }
-    var buffer = audioCtx.createBuffer(1, total, sampleRate);
-    var data = buffer.getChannelData(0);
+    var joined = new Float32Array(total);
     var offset = 0;
     for (var c = 0; c < list.length; c++) {
-      data.set(list[c], offset);
+      joined.set(list[c], offset);
       offset += list[c].length;
     }
+    var shifted = window.KathleenVoice.pitchUp(joined, inRate, audioCtx.sampleRate);
+    lastVoice = shifted;
+    showDebug();
+    var buffer = audioCtx.createBuffer(1, shifted.samples.length, audioCtx.sampleRate);
+    buffer.getChannelData(0).set(shifted.samples);
     playBuffer(buffer);
   }
 
@@ -291,7 +326,9 @@
       recStarted = performance.now();
       micBtn.classList.add("held");
       micLabel.textContent = "Listening…";
-      rig.setViseme("mb");
+      micLabel.classList.add("live");
+      rig.setMood("listen");
+      rig.setViseme("");
       clearTimeout(maxTimer);
       maxTimer = setTimeout(stopRec, 7000);
     });
@@ -302,21 +339,37 @@
     recording = false;
     clearTimeout(maxTimer);
     micBtn.classList.remove("held");
+    micLabel.classList.remove("live");
     rig.setViseme("");
     var taken = chunks;
     chunks = [];
     playChunks(taken, audioCtx.sampleRate);
   }
 
-  function onStage(ev) {
+  function onStageDown(ev) {
     if (ev.target.closest("button, a")) return;
-    var r = canvas.getBoundingClientRect();
     var pt = ev.changedTouches ? ev.changedTouches[0] : ev;
+    pointerStart = { x: pt.clientX, y: pt.clientY, id: ev.pointerId };
+  }
+  function onStageUp(ev) {
+    if (!pointerStart || (ev.pointerId != null && ev.pointerId !== pointerStart.id)) return;
+    if (ev.target.closest("button, a")) { pointerStart = null; return; }
+    var pt = ev.changedTouches ? ev.changedTouches[0] : ev;
+    var dx = pt.clientX - pointerStart.x;
+    var dy = pt.clientY - pointerStart.y;
+    pointerStart = null;
+    if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      react("twirl");
+      return;
+    }
+    if (Math.abs(dx) > 18 || Math.abs(dy) > 18) return;
+    var r = canvas.getBoundingClientRect();
     var zone = rig.zoneAt(pt.clientX - r.left, pt.clientY - r.top);
     if (zone) react(zone);
   }
 
-  stage.addEventListener("pointerdown", onStage);
+  stage.addEventListener("pointerdown", onStageDown);
+  stage.addEventListener("pointerup", onStageUp);
   micBtn.addEventListener("pointerdown", function (e) {
     e.preventDefault();
     e.stopPropagation();
@@ -335,7 +388,15 @@
   hiBtn.addEventListener("pointerdown", function (e) {
     e.stopPropagation();
     poke();
-    ensureAudio().then(function () { playBuffer(helloBuffer()); });
+    ensureAudio().then(function () {
+      var raw = helloBuffer();
+      var shifted = window.KathleenVoice.pitchUp(raw.getChannelData(0), audioCtx.sampleRate, audioCtx.sampleRate);
+      lastVoice = shifted;
+      showDebug();
+      var buffer = audioCtx.createBuffer(1, shifted.samples.length, audioCtx.sampleRate);
+      buffer.getChannelData(0).set(shifted.samples);
+      playBuffer(buffer);
+    });
   });
   document.getElementById("boo").addEventListener("pointerdown", function (e) {
     e.stopPropagation();
@@ -353,8 +414,11 @@
       danceBtn.disabled = false;
       hiBtn.disabled = false;
       document.getElementById("boo").disabled = false;
-      micLabel.textContent = "Tap and talk";
+      autoListen = true;
+      micLabel.textContent = "Listening…";
       poke();
+      showDebug();
+      startRec();
     });
   });
 
@@ -377,6 +441,23 @@
 
   rig = new Kathleen(canvas);
   window.__kathleen = rig;
+  window.__kathleenRepeat = function (samples, inRate) {
+    return ensureAudio().then(function () {
+      var shifted = window.KathleenVoice.pitchUp(samples, inRate || audioCtx.sampleRate, audioCtx.sampleRate);
+      lastVoice = shifted;
+      showDebug();
+      var buffer = audioCtx.createBuffer(1, shifted.samples.length, audioCtx.sampleRate);
+      buffer.getChannelData(0).set(shifted.samples);
+      playBuffer(buffer);
+      return {
+        ratio: shifted.ratio,
+        inputRate: shifted.inputRate,
+        contextRate: shifted.contextRate,
+        outHz: window.KathleenVoice.measureHz(shifted.samples, audioCtx.sampleRate)
+      };
+    });
+  };
+
   window.__kathleenDemo = function (name) {
     ensureAudio().then(function () {
       if (name === "talk") playBuffer(helloBuffer());
@@ -390,13 +471,14 @@
   };
 
   if (/[?&]play=1/.test(location.search)) {
-  gate.classList.add("hidden");
-  micBtn.disabled = false;
-  danceBtn.disabled = false;
-  hiBtn.disabled = false;
-  document.getElementById("boo").disabled = false;
-  micLabel.textContent = "Tap and talk";
-}
+    gate.classList.add("hidden");
+    micBtn.disabled = false;
+    danceBtn.disabled = false;
+    hiBtn.disabled = false;
+    document.getElementById("boo").disabled = false;
+    micLabel.textContent = "Tap and talk";
+  }
+  showDebug();
 
 rig.load("assets/poses/").then(function () {
     rig.resize();

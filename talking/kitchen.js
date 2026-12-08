@@ -39,8 +39,20 @@
   var audioCtx = null;
   var musicOn = false;
   var musicNodes = [];
+  var IMG_W = 1280;
+  var IMG_H = 720;
   var kathX = 0.48;
   var targetX = 0.48;
+  var sceneBox = null;
+  var SPOTS = {
+    fridge: { x: 0.01, y: 0.16, w: 0.22, h: 0.66, ax: 0.11, ay: 0.42, stand: 0.30 },
+    bowl: { x: 0.24, y: 0.50, w: 0.12, h: 0.12, ax: 0.26, ay: 0.53, stand: 0.40 },
+    pan: { x: 0.64, y: 0.45, w: 0.16, h: 0.12, ax: 0.76, ay: 0.48, stand: 0.56 },
+    oven: { x: 0.66, y: 0.57, w: 0.18, h: 0.26, ax: 0.78, ay: 0.74, stand: 0.56 },
+    plate: { x: 0.84, y: 0.48, w: 0.14, h: 0.16, ax: 0.91, ay: 0.55, stand: 0.70 },
+    shelf: { x: 0.72, y: 0.08, w: 0.20, h: 0.18, ax: 0.84, ay: 0.13, stand: 0.56 },
+    garden: { x: 0.34, y: 0.06, w: 0.26, h: 0.36, stand: 0.48 }
+  };
   var pending = null;
   var drag = null;
   var noteTimer = 0;
@@ -63,9 +75,14 @@
 
   function ensureAudio() {
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === "suspended") return audioCtx.resume();
-    return Promise.resolve();
+    if (!AC) return Promise.resolve();
+    try {
+      if (!audioCtx) audioCtx = new AC();
+    } catch (err) {
+      return Promise.resolve();
+    }
+    if (audioCtx.state === "suspended") return audioCtx.resume().catch(function () { return audioCtx; });
+    return Promise.resolve(audioCtx);
   }
 
   function blip(freq, when, dur, type, gain) {
@@ -168,9 +185,57 @@
   }
 
   function goTo(stationName, action) {
-    var el = document.getElementById(stationName);
-    targetX = parseFloat(el.dataset.x);
+    var spot = SPOTS[stationName];
+    targetX = spot && spot.stand != null ? spot.stand : 0.48;
     pending = { action: action, name: stationName };
+  }
+
+  function pictureBox() {
+    if (!sceneBox || sceneBox.width < 2) return null;
+    var scale = Math.min(sceneBox.width / IMG_W, sceneBox.height / IMG_H);
+    var dw = IMG_W * scale;
+    var dh = IMG_H * scale;
+    return { ox: (sceneBox.width - dw) / 2, oy: sceneBox.height - dh, dw: dw, dh: dh };
+  }
+
+  function layoutScene() {
+    var scene = document.getElementById("scene");
+    sceneBox = scene.getBoundingClientRect();
+    var pic = pictureBox();
+    if (!pic) return;
+    Object.keys(SPOTS).forEach(function (name) {
+      var s = SPOTS[name];
+      var el = document.getElementById(name);
+      if (!el) return;
+      var left = pic.ox + s.x * pic.dw;
+      var top = pic.oy + s.y * pic.dh;
+      el.style.left = left + "px";
+      el.style.top = top + "px";
+      el.style.width = (s.w * pic.dw) + "px";
+      el.style.height = (s.h * pic.dh) + "px";
+      var span = el.querySelector("span");
+      if (span && s.ax != null) {
+        span.style.left = (pic.ox + s.ax * pic.dw - left) + "px";
+        span.style.top = (pic.oy + s.ay * pic.dh - top) + "px";
+      }
+    });
+    ["bowl", "pan", "oven", "plate"].forEach(function (name) {
+      var s = SPOTS[name];
+      var img = document.getElementById("dish-" + name);
+      var w = Math.max(64, pic.dw * 0.11);
+      img.style.width = w + "px";
+      img.style.left = (pic.ox + s.ax * pic.dw - w * 0.5) + "px";
+      img.style.top = (pic.oy + s.ay * pic.dh - w * 0.35) + "px";
+    });
+    var steam = document.getElementById("steam");
+    steam.style.left = (pic.ox + 0.70 * pic.dw) + "px";
+    steam.style.top = (pic.oy + 0.40 * pic.dh) + "px";
+    var glow = document.getElementById("glow");
+    glow.style.left = (pic.ox + 0.70 * pic.dw) + "px";
+    glow.style.top = (pic.oy + 0.64 * pic.dh) + "px";
+    glow.style.width = (pic.dw * 0.1) + "px";
+    glow.style.height = (pic.dh * 0.1) + "px";
+    placeKath();
   }
 
   function playActionSound(action, id, station) {
@@ -248,17 +313,17 @@
 
   function placeKath() {
     if (!rig || !rig.meta) return;
-    var scene = document.getElementById("scene");
-    var r = scene.getBoundingClientRect();
-    rig.place(r.width * kathX, r.height * 0.98, r.height * 0.96);
+    var pic = pictureBox();
+    if (!pic) return;
+    rig.place(pic.ox + kathX * pic.dw, pic.oy + 0.90 * pic.dh, pic.dh * 0.8);
   }
 
   function tick(now) {
-    var dt = lastTick ? Math.min(0.05, (now - lastTick) / 1000) : 0.016;
+    var dt = lastTick ? Math.min(0.034, (now - lastTick) / 1000) : 0.016;
     lastTick = now;
     var dx = targetX - kathX;
-    if (Math.abs(dx) > 0.012) {
-      kathX += dx * Math.min(1, dt * 2.4);
+    if (Math.abs(dx) > 0.006) {
+      kathX += dx * (1 - Math.exp(-dt * 6));
       if (rig && rig.mood !== "walk") rig.setMood("walk");
     } else if (pending && rig) {
       kathX = targetX;
@@ -313,7 +378,7 @@
   document.getElementById("fridge").addEventListener("pointerdown", function (e) {
     e.stopPropagation();
     document.getElementById("fridge-open").classList.add("open");
-    targetX = 0.32;
+    targetX = 0.16;
     if (rig) rig.setMood("surprise");
     ensureAudio();
     blip(440, 0, 0.08, "triangle", 0.05);
@@ -362,9 +427,8 @@
     var zone = rig.zoneAt(e.clientX - r.left, e.clientY - r.top);
     if (!zone) return;
     ensureAudio();
-    if (zone === "tummy") { rig.setMood("giggle"); rig.burst("sparkle"); blip(700, 0, 0.1, "triangle", 0.08); }
-    else if (zone === "head") rig.setMood("pat");
-    else if (zone === "feet") rig.setMood("dance");
+    if (zone === "tummy" || zone === "head") { rig.setMood("giggle"); rig.burst("sparkle"); blip(700, 0, 0.1, "triangle", 0.08); blip(880, 0.1, 0.12, "triangle", 0.06); }
+    else if (zone === "feet") { rig.setMood("jump"); blip(320, 0, 0.08, "sine", 0.05); blip(640, 0.08, 0.14, "triangle", 0.08); }
     else rig.setMood("surprise");
   });
 
@@ -388,13 +452,13 @@
   rig.load("assets/poses/").then(function () {
     rig.resize();
     rig.start();
-    placeKath();
+    layoutScene();
     requestAnimationFrame(tick);
   }).catch(function () {
     setNote("Kathleen is still getting ready. Please refresh.");
   });
   window.addEventListener("resize", function () {
     if (rig) rig.resize();
-    placeKath();
+    layoutScene();
   });
 })();
