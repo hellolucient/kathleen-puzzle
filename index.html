@@ -303,6 +303,12 @@ function viewWorlds(a){
   var p=btn("", function(){ S.page=0; go("hub"); }, "card");
   p.innerHTML="<strong>Princess</strong><span class='mark'>The Hidden Crown</span>";
   r.appendChild(p);
+  var talk=btn("", function(){ location.href="talking/index.html"; }, "card");
+  talk.innerHTML="<strong>Talking Kathleen</strong><span class='mark'>She talks back</span>";
+  r.appendChild(talk);
+  var kit=btn("", function(){ location.href="talking/kitchen.html"; }, "card");
+  kit.innerHTML="<strong>Kathleen's Kitchen</strong><span class='mark'>Cook and play</span>";
+  r.appendChild(kit);
   var soon=el('<div class="card soon"><strong>More worlds</strong><span class="mark">Coming soon</span></div>');
   r.appendChild(soon);
   a.appendChild(r);
@@ -317,6 +323,8 @@ function viewHub(a){
   r.appendChild(btn("Jigsaw", function(){ S.page=0; go("jigsaw"); }, "card"));
   r.appendChild(btn("Find it", function(){ go("find"); }, "card"));
   r.appendChild(btn("Colour in", function(){ go("color"); }, "card"));
+  r.appendChild(btn("Talking Kathleen", function(){ location.href="talking/index.html"; }, "card"));
+  r.appendChild(btn("Kathleen's Kitchen", function(){ location.href="talking/kitchen.html"; }, "card"));
   a.appendChild(r);
 }
 
@@ -588,6 +596,11 @@ function viewJig(a){
 function boot(){
   fetch("assets/princess/meta.json?v=restore").then(function(r){ return r.json(); }).then(function(m){
     META=m;
+    var go=/[?&]go=([a-z]+)/.exec(location.search);
+    if(go && (go[1]==="hub" || go[1]==="worlds")){
+      S.screen=go[1];
+      if(!S.gender) S.gender="girl";
+    }
     draw();
   }).catch(function(e){
     app().textContent="Could not open the story. "+e;
