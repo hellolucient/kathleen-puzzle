@@ -1,21 +1,27 @@
-/* Princess Kathleen cutout rig.
-   Parts are cut from the existing cartoon drawings (never a photograph).
-   Bones: body, legs, head, braids. Eyes and mouth are separate layers. */
+/* Princess Kathleen.
+   Each pose is a full painted drawing, so her arms always belong to that pose.
+   The resting pose has both arms at her sides. Dance is the cheer drawing
+   on its own: two arms up, and the old cheek hand is never drawn on top. */
 (function (global) {
   "use strict";
 
   var MOOD_LEN = {
     idle: 0, walk: 0, talk: 0,
-    giggle: 1.2, pat: 1.0, surprise: 0.85, yawn: 2.5, dance: 4.4,
-    chop: 1.35, stir: 1.7, whisk: 1.35, crack: 1.15, bake: 1.6,
-    yum: 1.25, yuck: 1.35
+    giggle: 1.5, pat: 1.1, surprise: 1.05, yawn: 2.6, dance: 4.6,
+    chop: 1.15, stir: 2.3, whisk: 2.1, crack: 1.9, flip: 2.2, bake: 2.6,
+    yum: 1.7, yuck: 2.3
   };
 
-  function spring(b, target, k, damp, dt) {
-    var a = b.a;
-    b.v += (target - a) * k * dt;
-    b.v *= Math.exp(-damp * dt);
-    b.a = a + b.v * dt;
+  var POSE = {
+    idle: "base", talk: "talk", pat: "base",
+    giggle: "giggle", surprise: "surprise", yawn: "yawn", dance: "dance",
+    stir: "stir", whisk: "stir", crack: "crack", flip: "flip", bake: "tray",
+    yum: "giggle", yuck: "yuck", chop: "base", walk: "walkA"
+  };
+
+  function easeOut(t) {
+    t = Math.max(0, Math.min(1, t));
+    return 1 - Math.pow(1 - t, 3);
   }
 
   function Kathleen(canvas) {
@@ -28,11 +34,9 @@
     this.moodT = 0;
     this.moodLen = 0;
     this.viseme = "";
-    this.blink = 0;
-    this.nextBlink = 1.6;
-    this.blinkHold = 0;
-    this.bL = { a: 0, v: 0 };
-    this.bR = { a: 0, v: 0 };
+    this.poseKey = "base";
+    this.prevKey = "";
+    this.fade = 1;
     this.customPlace = false;
     this.footX = 0;
     this.footY = 0;
@@ -43,30 +47,21 @@
     this.ready = null;
     this._raf = 0;
     this._last = 0;
-    this.pose = emptyPose();
-  }
-
-  function emptyPose() {
-    return {
-      bob: 0, sway: 0, breath: 1, squashX: 1, squashY: 1, jump: 0,
-      headRot: 0, headY: 0, legL: 0, legR: 0,
-      eye: 0, eyeKind: "blink", mouth: "", mouthSx: 1, mouthSy: 1,
-      cheer: false, blush: 0
-    };
+    this.bits = [];
   }
 
   Kathleen.prototype.load = function (base) {
     var self = this;
-    base = base || "assets/parts/";
-    this.ready = fetch(base + "parts.json").then(function (r) { return r.json(); }).then(function (meta) {
+    base = base || "assets/poses/";
+    this.ready = fetch(base + "poses.json").then(function (r) { return r.json(); }).then(function (meta) {
       self.meta = meta;
-      var names = Object.keys(meta.parts);
+      var names = Object.keys(meta.poses);
       return Promise.all(names.map(function (name) {
         return new Promise(function (resolve, reject) {
           var img = new Image();
           img.onload = function () { self.images[name] = img; resolve(); };
           img.onerror = function () { reject(new Error(name)); };
-          img.src = base + name + ".png";
+          img.src = base + meta.poses[name];
         });
       }));
     });
@@ -77,17 +72,15 @@
     var canvas = this.canvas;
     var r = canvas.getBoundingClientRect();
     var dpr = Math.min(global.devicePixelRatio || 1, 2);
-    var w = Math.max(1, r.width);
-    var h = Math.max(1, r.height);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    canvas.width = Math.round(Math.max(1, r.width) * dpr);
+    canvas.height = Math.round(Math.max(1, r.height) * dpr);
     this.dpr = dpr;
-    this.viewW = w;
-    this.viewH = h;
+    this.viewW = Math.max(1, r.width);
+    this.viewH = Math.max(1, r.height);
     if (!this.customPlace) {
-      this.pixelH = h * 0.94;
-      this.footX = w * 0.5;
-      this.footY = h * 0.99;
+      this.pixelH = this.viewH * 0.92;
+      this.footX = this.viewW * 0.5;
+      this.footY = this.viewH * 0.98;
     }
   };
 
@@ -100,6 +93,11 @@
 
   Kathleen.prototype.setMood = function (name) {
     if (!MOOD_LEN.hasOwnProperty(name)) name = "idle";
+    if (this.mood === name) {
+      if (name === "walk" || name === "idle" || name === "talk") return;
+      this.moodT = 0;
+      return;
+    }
     this.mood = name;
     this.moodT = 0;
     this.moodLen = MOOD_LEN[name] || 0;
@@ -109,212 +107,131 @@
     this.viseme = name || "";
   };
 
+  Kathleen.prototype.burst = function (kind) {
+    var n = kind === "steam" ? 8 : 14;
+    for (var i = 0; i < n; i++) {
+      this.bits.push({
+        kind: kind,
+        x: (Math.random() - 0.5) * 80,
+        y: kind === "steam" ? 40 : -20 - Math.random() * 40,
+        vx: (Math.random() - 0.5) * (kind === "steam" ? 18 : 70),
+        vy: kind === "steam" ? -30 - Math.random() * 40 : -80 - Math.random() * 90,
+        life: 0.7 + Math.random() * 0.5,
+        age: 0,
+        s: 4 + Math.random() * 7,
+        hue: kind === "steam" ? 200 : (Math.random() * 40 + 330)
+      });
+    }
+  };
+
   Kathleen.prototype.zoneAt = function (px, py) {
     if (!this.meta) return null;
     var s = this.pixelH / this.meta.h;
-    var x = (px - this.footX) / s + 224;
-    var y = (py - this.footY) / s + this.meta.h;
-    if (x < 70 || x > 390 || y < 20 || y > 770) return null;
-    if (y < 205 && x > 125 && x < 325) return "head";
-    if (y < 455 && x > 145 && x < 310) return "tummy";
-    if (y > 690) return "feet";
+    var x = (px - this.footX) / s + this.meta.w / 2;
+    var y = (py - this.footY) / s + (this.meta.h - 18);
+    if (x < 80 || x > this.meta.w - 80 || y < 40 || y > this.meta.h) return null;
+    if (y < 340) return "head";
+    if (y < 620) return "tummy";
+    if (y > 900) return "feet";
     return "body";
   };
 
-  Kathleen.prototype.update = function (dt) {
+  Kathleen.prototype.currentPose = function () {
+    var m = this.mood;
+    if (m === "walk") return (Math.floor(this.moodT * 4.2) % 2) ? "walkB" : "walkA";
+    if ((m === "idle" || m === "talk") && (this.viseme === "ah" || this.viseme === "ee" || this.viseme === "oh")) return "talk";
+    return POSE[m] || "base";
+  };
+
+  Kathleen.prototype.motion = function (dt) {
     this.t += dt;
     this.moodT += dt;
     if (this.moodLen && this.moodT >= this.moodLen) {
       this.mood = "idle";
       this.moodLen = 0;
     }
-    var t = this.t;
-    var m = this.mood;
-    var u = this.moodLen ? Math.min(1, this.moodT / this.moodLen) : 0;
-    var p = this.pose;
-    p.bob = Math.sin(t * 1.7) * 3.2;
-    p.sway = Math.sin(t * 0.85) * 0.028;
-    p.breath = 1 + Math.sin(t * 1.55) * 0.012;
-    p.squashX = 1;
-    p.squashY = 1;
-    p.jump = 0;
-    p.headRot = Math.sin(t * 0.7) * 0.035;
-    p.headY = Math.sin(t * 1.55) * 2.2;
-    p.legL = Math.sin(t * 1.3) * 0.04;
-    p.legR = -p.legL * 0.6;
-    p.eye = 0;
-    p.eyeKind = "blink";
-    p.mouth = "";
-    p.mouthSx = 1;
-    p.mouthSy = 1;
-    p.cheer = false;
-    p.blush = 0;
-    var fling = 0;
-
-    if (m === "walk") {
-      var w = t * 7.5;
-      p.legL = Math.sin(w) * 0.42;
-      p.legR = Math.sin(w + Math.PI) * 0.42;
-      p.bob = Math.abs(Math.sin(w)) * -7;
-      p.sway = Math.sin(w) * 0.05;
-      p.headRot = Math.sin(w) * -0.04;
-    } else if (m === "giggle") {
-      var g = Math.sin(this.moodT * 28);
-      p.squashX = 1.06;
-      p.squashY = 0.94;
-      p.headRot = g * 0.1;
-      p.bob = Math.abs(g) * -6;
-      p.eye = 0.78;
-      p.eyeKind = "happy";
-      p.mouth = "ah";
-      p.mouthSx = 0.92;
-      p.mouthSy = 0.85;
-      p.blush = 1;
-      fling = g * 0.45;
-    } else if (m === "pat") {
-      p.headRot = Math.sin(this.moodT * 6) * 0.08;
-      p.headY = 4 + Math.sin(this.moodT * 6) * 3;
-      p.eye = 0.92;
-      p.eyeKind = "happy";
-      p.blush = 0.9;
-      p.mouth = "mb";
-      p.mouthSy = 0.7;
-    } else if (m === "surprise") {
-      var hop = Math.sin(Math.min(1, this.moodT / 0.35) * Math.PI);
-      p.jump = hop * -28;
-      p.headRot = -0.12;
-      p.mouth = "surprise";
-      p.squashY = 1.04;
-      p.sway = 0;
-    } else if (m === "yawn") {
-      var open = Math.sin(Math.min(1, u) * Math.PI);
-      p.eye = 0.35 + open * 0.65;
-      p.eyeKind = "sleepy";
-      p.mouth = "oh";
-      p.mouthSx = 0.55 + open * 0.35;
-      p.mouthSy = 0.4 + open * 0.7;
-      p.headRot = 0.16 * open;
-      p.headY = 6 * open;
-      p.sway *= 0.3;
-    } else if (m === "dance") {
-      p.cheer = true;
-      var beat = this.moodT * 6.2;
-      p.jump = Math.abs(Math.sin(beat)) * -22;
-      p.sway = Math.sin(beat) * 0.09;
-      p.headRot = Math.sin(beat * 0.5) * 0.08;
-      p.mouth = "ah";
-      p.mouthSx = 0.9;
-      p.mouthSy = 0.8;
-      p.blush = 0.7;
-      p.eye = (Math.sin(beat) > 0.65) ? 0.7 : 0;
-      p.eyeKind = "happy";
-      fling = Math.sin(beat) * 0.55;
-      p.squashX = 1 + Math.abs(Math.sin(beat)) * 0.03;
-    } else if (m === "chop") {
-      p.sway = Math.sin(this.moodT * 16) * 0.09;
-      p.headRot = 0.12;
-      p.bob = Math.abs(Math.sin(this.moodT * 16)) * -8;
-      p.mouth = "ee";
-      p.mouthSy = 0.7;
-    } else if (m === "stir" || m === "whisk") {
-      var sp = m === "whisk" ? 22 : 8;
-      p.sway = Math.sin(this.moodT * sp) * 0.07;
-      p.headRot = Math.cos(this.moodT * sp) * 0.1;
-      p.bob = Math.sin(this.moodT * sp * 2) * -5;
-      p.mouth = "oh";
-      p.mouthSx = 0.5;
-      p.mouthSy = 0.45;
-      p.blush = 0.45;
-    } else if (m === "crack") {
-      p.headRot = this.moodT < 0.45 ? -0.12 : 0.14;
-      p.jump = this.moodT < 0.45 ? -10 : 0;
-      p.mouth = "oh";
-      p.mouthSx = 0.4;
-      p.mouthSy = 0.55;
-    } else if (m === "bake") {
-      p.cheer = u > 0.45;
-      p.jump = u > 0.45 ? Math.abs(Math.sin(this.moodT * 10)) * -16 : 0;
-      p.mouth = u > 0.45 ? "ah" : "";
-      p.blush = u;
-    } else if (m === "yum") {
-      p.eye = 0.8;
-      p.eyeKind = "happy";
-      p.mouth = "ah";
-      p.mouthSy = 0.55;
-      p.blush = 1;
-      p.headRot = Math.sin(this.moodT * 5) * 0.06;
-    } else if (m === "yuck") {
-      p.eye = 0.55;
-      p.eyeKind = "happy";
-      p.mouth = "yuck";
-      p.headRot = Math.sin(this.moodT * 22) * 0.08;
-      p.squashX = 0.96;
+    var key = this.currentPose();
+    if (key !== this.poseKey) {
+      this.prevKey = this.poseKey;
+      this.poseKey = key;
+      this.fade = 0;
     }
-
-    if (!p.mouth && this.viseme && (m === "idle" || m === "talk" || m === "walk")) {
-      p.mouth = this.viseme;
+    this.fade = Math.min(1, this.fade + dt / 0.16);
+    var i = this.bits.length;
+    while (i--) {
+      var b = this.bits[i];
+      b.age += dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.vy += (b.kind === "steam" ? -12 : 40) * dt;
+      if (b.age > b.life) this.bits.splice(i, 1);
     }
-
-    if (!p.eye) {
-      if (this.blinkHold > 0) {
-        this.blinkHold -= dt;
-        p.eye = 1;
-        p.eyeKind = "blink";
-      } else if (t > this.nextBlink) {
-        this.blinkHold = 0.12;
-        this.nextBlink = t + 2.4 + Math.random() * 3.2;
-        p.eye = 1;
-      }
-    }
-
-    var targetL = -(p.sway + p.headRot) * 1.15 + fling;
-    var targetR = -(p.sway + p.headRot) * 1.05 - fling * 0.8;
-    spring(this.bL, targetL, 26, 3.2, dt);
-    spring(this.bR, targetR, 24, 3.2, dt);
-    p.braidL = this.bL.a;
-    p.braidR = this.bR.a;
   };
 
-  function drawPart(ctx, images, meta, name) {
-    var part = meta.parts[name];
-    var img = images[name];
-    if (!part || !img) return;
-    ctx.drawImage(img, part.x, part.y, part.w, part.h);
+  function poseMotion(mood, t, moodT) {
+    var u = moodT;
+    var bob = Math.sin(t * 1.6) * 5;
+    var sway = Math.sin(t * 0.8) * 0.02;
+    var breath = 1 + Math.sin(t * 1.5) * 0.012;
+    var sx = 1, sy = 1, jump = 0;
+    if (mood === "walk") {
+      var step = (moodT * 4.2) % 1;
+      bob = Math.abs(Math.sin(step * Math.PI)) * -10;
+      sway = Math.sin(moodT * 8) * 0.03;
+    } else if (mood === "giggle" || mood === "yum") {
+      var g = Math.sin(u * 26);
+      sx = 1.05;
+      sy = 0.94;
+      bob = Math.abs(g) * -8;
+      sway = g * 0.04;
+    } else if (mood === "surprise") {
+      var hop = Math.sin(Math.min(1, u / 0.34) * Math.PI);
+      jump = hop * -36 * easeOut(Math.min(1, u / 0.2));
+      sy = 1 + hop * 0.06;
+      sx = 1 - hop * 0.04;
+    } else if (mood === "dance") {
+      var beat = Math.abs(Math.sin(u * 6.4));
+      jump = -beat * 26;
+      sx = 1 + beat * 0.04;
+      sy = 1 - beat * 0.05;
+      sway = Math.sin(u * 6.4) * 0.06;
+    } else if (mood === "stir" || mood === "whisk") {
+      var sp = mood === "whisk" ? 18 : 8;
+      sway = Math.sin(u * sp) * 0.05;
+      bob = Math.sin(u * sp * 2) * -6;
+    } else if (mood === "crack") {
+      var c = u < 0.45 ? easeOut(u / 0.45) : easeOut(1 - (u - 0.45) / 0.55);
+      jump = -c * 16;
+      sy = 1 + c * 0.05;
+    } else if (mood === "flip") {
+      var f = Math.sin(Math.min(1, u / 0.7) * Math.PI);
+      jump = -f * 18;
+      sway = -f * 0.04;
+    } else if (mood === "bake") {
+      var present = easeOut(Math.min(1, u / 0.35));
+      bob = -present * 8;
+      sy = 1 - present * 0.03;
+    } else if (mood === "yuck") {
+      sway = Math.sin(u * 22) * 0.05;
+      sx = 0.97;
+    } else if (mood === "yawn") {
+      var open = Math.sin(Math.min(1, u / 2.2) * Math.PI);
+      bob = open * 6;
+      sy = 1 - open * 0.02;
+      sway = open * 0.03;
+    } else if (mood === "pat") {
+      bob = 4 + Math.sin(u * 6) * 3;
+    } else if (mood === "chop") {
+      bob = Math.abs(Math.sin(u * 18)) * -8;
+    }
+    return { bob: bob, sway: sway, breath: breath, sx: sx, sy: sy, jump: jump };
   }
 
-  function bone(ctx, anchor, rot, fn) {
+  function drawSprite(ctx, img, w, h, alpha) {
+    if (!img || alpha < 0.02) return;
     ctx.save();
-    ctx.translate(anchor[0], anchor[1]);
-    ctx.rotate(rot);
-    ctx.translate(-anchor[0], -anchor[1]);
-    fn();
-    ctx.restore();
-  }
-
-  function coverEye(ctx, x, y, rx, ry, tilt, amount) {
-    if (amount < 0.04) return;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tilt);
-    ctx.beginPath();
-    ctx.ellipse(0, 2, rx, ry, 0, 0, Math.PI * 2);
-    ctx.clip();
-    var top = -ry;
-    var h = ry * 2 * Math.min(1, amount);
-    var g = ctx.createLinearGradient(0, top, 0, top + h);
-    g.addColorStop(0, "#f6d0b8");
-    g.addColorStop(0.7, "#f0c0a4");
-    g.addColorStop(1, "#e7b294");
-    ctx.fillStyle = g;
-    ctx.fillRect(-rx - 2, top - 1, rx * 2 + 4, h + 2);
-    ctx.beginPath();
-    ctx.strokeStyle = "#3a271f";
-    ctx.lineWidth = Math.max(1.6, rx * 0.11);
-    ctx.lineCap = "round";
-    var ly = top + h - ry * 0.08;
-    ctx.moveTo(-rx * 0.92, ly);
-    ctx.quadraticCurveTo(0, ly + ry * 0.35, rx * 0.92, ly);
-    ctx.stroke();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(img, 0, 0, w, h);
     ctx.restore();
   }
 
@@ -322,85 +239,64 @@
     if (!this.meta) return;
     var ctx = this.ctx;
     var meta = this.meta;
-    var p = this.pose;
+    var m = poseMotion(this.mood, this.t, this.moodT);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
     var s = this.pixelH / meta.h;
-    ctx.translate(this.footX, this.footY + p.jump);
+    ctx.translate(this.footX, this.footY + m.jump);
     ctx.scale(s, s);
-    ctx.translate(-224, -meta.h);
+    ctx.translate(-meta.w / 2, -(meta.h - 18));
 
     ctx.save();
-    ctx.translate(224, 742);
-    ctx.scale(1.15 - Math.min(0.25, Math.abs(p.jump) * 0.008), 1);
-    ctx.fillStyle = "rgba(120, 50, 70, 0.20)";
+    ctx.translate(meta.w / 2, meta.h - 8);
+    ctx.scale(1.1 - Math.min(0.2, Math.abs(m.jump) * 0.004), 1);
+    ctx.fillStyle = "rgba(120, 60, 70, 0.18)";
     ctx.beginPath();
-    ctx.ellipse(0, 0, 100, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 150, 18, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    ctx.translate(0, p.bob);
-    ctx.translate(224, 700);
-    ctx.scale(p.squashX, p.squashY * p.breath);
-    ctx.translate(-224, -700);
+    ctx.translate(0, m.bob);
+    ctx.translate(meta.w / 2, meta.h * 0.62);
+    ctx.rotate(m.sway);
+    ctx.translate(-meta.w / 2, -meta.h * 0.62);
+    ctx.translate(meta.w / 2, meta.h - 30);
+    ctx.scale(m.sx, m.sy * m.breath);
+    ctx.translate(-meta.w / 2, -(meta.h - 30));
 
-    var self = this;
-    bone(ctx, [224, 520], p.sway, function () {
-      if (p.cheer) {
-        drawPart(ctx, self.images, meta, "bodyCheer");
+    var cur = this.images[this.poseKey];
+    var prev = this.images[this.prevKey];
+    if (prev && this.fade < 1) drawSprite(ctx, prev, meta.w, meta.h, 1 - easeOut(this.fade));
+    drawSprite(ctx, cur, meta.w, meta.h, this.fade < 1 && prev ? easeOut(this.fade) : 1);
+
+    var i;
+    for (i = 0; i < this.bits.length; i++) {
+      var b = this.bits[i];
+      var k = 1 - b.age / b.life;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, k);
+      ctx.translate(meta.w / 2 + b.x, meta.h * 0.42 + b.y);
+      if (b.kind === "steam") {
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.beginPath();
+        ctx.arc(0, 0, b.s * (1.2 - k * 0.3), 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        drawPart(ctx, self.images, meta, "body");
-        bone(ctx, meta.parts.legL.anchor, p.legL, function () {
-          drawPart(ctx, self.images, meta, "legL");
-        });
-        bone(ctx, meta.parts.legR.anchor, p.legR, function () {
-          drawPart(ctx, self.images, meta, "legR");
-        });
+        ctx.fillStyle = "hsl(" + b.hue + ", 80%, 62%)";
+        ctx.rotate(b.age * 4);
+        ctx.fillRect(-b.s * 0.15, -b.s, b.s * 0.3, b.s * 2);
+        ctx.fillRect(-b.s, -b.s * 0.15, b.s * 2, b.s * 0.3);
       }
-      bone(ctx, meta.parts.head.anchor, p.headRot, function () {
-        ctx.translate(0, p.headY);
-        drawPart(ctx, self.images, meta, "head");
-        if (p.blush > 0.05) {
-          ctx.save();
-          ctx.globalAlpha = p.blush * 0.9;
-          drawPart(ctx, self.images, meta, "blush");
-          ctx.restore();
-        }
-        coverEye(ctx, 188, 138, 12, 8, 0.14, p.eye);
-        coverEye(ctx, 237, 120, 11, 7, -0.16, p.eye);
-        if (p.mouth) drawMouth(ctx, self.images, meta, p);
-        bone(ctx, meta.parts.braidL.anchor, p.braidL, function () {
-          drawPart(ctx, self.images, meta, "braidL");
-        });
-        bone(ctx, meta.parts.braidR.anchor, p.braidR, function () {
-          drawPart(ctx, self.images, meta, "braidR");
-        });
-      });
-    });
+      ctx.restore();
+    }
   };
-
-  function drawMouth(ctx, images, meta, pose) {
-    var key = {
-      ah: "mouthAh", oh: "mouthOh", ee: "mouthEe", mb: "mouthMb",
-      yuck: "mouthYuck", surprise: "mouthSurprise"
-    }[pose.mouth] || "mouthAh";
-    var part = meta.parts[key];
-    if (!part || !images[key]) return;
-    var ax = part.anchor[0];
-    var ay = part.anchor[1];
-    ctx.save();
-    ctx.translate(ax, ay);
-    ctx.scale(pose.mouthSx, pose.mouthSy);
-    ctx.translate(-ax, -ay);
-    ctx.drawImage(images[key], part.x, part.y, part.w, part.h);
-    ctx.restore();
-  }
 
   Kathleen.prototype.frame = function (now) {
     var dt = this._last ? Math.min(0.034, (now - this._last) / 1000) : 0.016;
     this._last = now;
-    this.update(dt);
+    this.motion(dt);
     this.draw();
     var self = this;
     this._raf = global.requestAnimationFrame(function (t) { self.frame(t); });

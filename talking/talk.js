@@ -398,7 +398,7 @@
   micLabel.textContent = "Tap and talk";
 }
 
-rig.load("assets/parts/").then(function () {
+rig.load("assets/poses/").then(function () {
     rig.resize();
     rig.start();
     document.getElementById("loading").classList.add("hidden");
