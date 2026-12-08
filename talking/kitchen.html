@@ -41,9 +41,12 @@
     header h1 { flex:1 1 auto; font-size:clamp(22px, 3vw, 32px); }
     header a, header button, .tap { flex:0 0 auto; min-width:72px; padding:8px 12px; font-size:inherit; }
   }
-  #scene { position:relative; flex:1; min-height:0; overflow:hidden; background:#f3d7c8; }
-  #room { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; object-position:center bottom; }
-  #kath { position:absolute; inset:0; width:100%; height:100%; touch-action:none; z-index:2; }
+  #scene { position:relative; flex:1; min-height:0; overflow:hidden; background:#f6d7c4; }
+  #room {
+    position:absolute; left:0; top:0; width:1280px; height:720px;
+    transform-origin:0 0; pointer-events:none; max-width:none;
+  }
+  #kath { position:absolute; inset:0; width:100%; height:100%; touch-action:none; z-index:4; }
   #spots { position:absolute; inset:0; z-index:3; }
   .spot {
     position:absolute; border:0; background:transparent; border-radius:16px;
@@ -87,19 +90,27 @@
     text-shadow:0 2px 0 #fff, 0 0 8px #fff;
   }
   #fridge-open {
-    position:absolute; left:1%; top:4%; bottom:4%; width:min(420px, 46%);
-    z-index:7; display:none; border-radius:18px; overflow:hidden;
+    position:absolute; z-index:1; display:none; border-radius:18px; overflow:hidden;
     box-shadow:0 16px 40px rgba(70,30,30,.28); border:4px solid #e6c36a;
-    background:#fff8f2;
+    background:#fff8f2; pointer-events:none;
   }
   #fridge-open.open { display:block; animation:door .35s ease-out both; }
   @keyframes door { from { transform:perspective(800px) rotateY(-18deg) translateX(-12px); opacity:.4; } to { transform:none; opacity:1; } }
   #fridge-open img { width:100%; height:100%; object-fit:cover; }
   #fridge-close {
-    position:absolute; right:10px; top:10px; z-index:2;
-    font:inherit; font-weight:800; min-height:52px; padding:8px 14px;
+    position:absolute; z-index:8; display:none;
+    font:inherit; font-weight:800; min-height:48px; padding:8px 14px;
     border-radius:14px; border:3px solid var(--gold); background:var(--cream); color:var(--ink);
   }
+  #fridge-close.show { display:block; }
+  .peek {
+    position:absolute; bottom:8px; z-index:6;
+    min-height:48px; padding:6px 14px;
+    font:inherit; font-weight:800; font-size:16px; color:var(--ink);
+    background:rgba(255,247,251,.96); border:3px solid var(--gold); border-radius:999px;
+  }
+  #peek-left { left:8px; }
+  #peek-right { right:8px; }
   #bar {
     display:flex; gap:8px; overflow-x:auto; -webkit-overflow-scrolling:touch;
     padding:8px 10px calc(8px + var(--safe-b));
@@ -167,8 +178,10 @@
     <p id="note"></p>
     <div id="fridge-open">
       <img src="assets/scene/fridge.jpg" alt="The fridge, open">
-      <button id="fridge-close" type="button">Close</button>
     </div>
+    <button id="fridge-close" type="button">Close</button>
+    <button id="peek-left" class="peek" type="button" hidden></button>
+    <button id="peek-right" class="peek" type="button" hidden></button>
   </div>
   <div id="bar"></div>
   <div id="ghost"></div>
